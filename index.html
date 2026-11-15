@@ -134,6 +134,9 @@ label{font-weight:500;font-size:.95rem}
 .tile.off{opacity:.45;pointer-events:none}
 .readtext{font-family:var(--f-intro);font-size:1.4rem;white-space:pre-wrap;line-height:1.8;background:var(--paper);border-radius:16px;padding:18px 20px;max-height:60vh;overflow:auto;word-break:keep-all}
 .tilerow{display:grid;gap:10px}
+.matlabel{margin:14px 2px 8px;color:var(--muted);font-weight:700}
+.matrow{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;border:1px solid var(--line,#ddd);border-radius:12px;padding:8px;margin:6px 0;background:rgba(255,255,255,.5)}
+.matrow select{width:auto;margin:0}.matrow .mti{flex:1 1 120px;margin:0}.matrow .mc{flex:1 1 100%}.matrow .mc textarea,.matrow .mc input{margin:0;width:100%}.matrow .mx{border:0;background:none;font-size:1.3rem;cursor:pointer;color:var(--bad,#c00)}
 .tilerow .tile{flex-direction:row;justify-content:flex-start;min-height:80px;font-size:1.3rem;gap:14px;padding:0 20px}
 .tilerow .tile .badge{width:46px;height:46px;flex:none}
 .tilerow .tile small{display:none}
@@ -511,6 +514,17 @@ function api(action, p) {
   return ready.then(function () { return route(action, p); });
 }
 /* 수업·진도계획 공용: 입력 내용(글·링크·HTML 파일)을 기존 내용과 합쳐 저장할 객체를 만든다 */
+function matFileIds(o) { return ((o && o.materials) || []).map(function (m) { return m.fid; }).filter(Boolean); }
+function dropMaterials(o, tasks) { matFileIds(o).forEach(function (id) { tasks.push(db.ref('htmlfiles/' + id).remove()); }); }
+async function cloneMaterials(src, tasks) {
+  var out = [], ms = (src && src.materials) || [];
+  for (var i = 0; i < ms.length; i++) {
+    var m = Object.assign({}, ms[i]);
+    if (m.fid) { var f = (await db.ref('htmlfiles/' + m.fid).once('value')).val(); if (!f) continue; var nr = db.ref('htmlfiles').push(); tasks.push(nr.set({ name: f.name, html: f.html })); m.fid = nr.key; }
+    out.push(m);
+  }
+  return out;
+}
 function mergeLesson(old, p, base) {
   var L = p.links || {}, links = { intro: '', video: safe(L.video), summary: safe(L.summary), worksheet: '', activity: safe(L.activity) };
   var les = Object.assign({}, base, { title: String(p.title || '').slice(0, 100), body: '', summaryText: String(p.summaryText || '').slice(0, 2000), activityText: String(p.activityText || '').slice(0, 2000), previewText: String(p.previewText || '').slice(0, 3000), links: links });
@@ -530,6 +544,25 @@ function mergeLesson(old, p, base) {
       delete les[fld]; if (kind === 'worksheet') links.worksheet = '';
     }
   });
+  if (Array.isArray(p.materials)) {
+    var oldM = (old && old.materials) || [], keep = {}, outM = [];
+    p.materials.forEach(function (it) {
+      if (it.mid) { var o = oldM.filter(function (x) { return x.id === it.mid; })[0]; if (o) { keep[o.id] = 1; outM.push(o); } return; }
+      var ty = ['text', 'image', 'html', 'link'].indexOf(it.type) >= 0 ? it.type : 'text';
+      var m = { id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), type: ty, title: String(it.title || '').slice(0, 100) };
+      if (ty === 'text') { m.text = String(it.text || '').slice(0, 5000); if (!m.text) return; }
+      else if (ty === 'link') { m.url = safe(it.url); if (!m.url) return; }
+      else {
+        if (!it.html) return;
+        if (String(it.html).length > 4000000) throw new Error('자료 파일이 너무 커요. 4MB 이하로 올려 주세요.');
+        var nr2 = db.ref('htmlfiles').push(); m.fname = String(it.name || ty).slice(0, 100);
+        tasks.push(nr2.set({ name: m.fname, html: String(it.html) })); m.fid = nr2.key;
+      }
+      outM.push(m);
+    });
+    oldM.forEach(function (o) { if (!keep[o.id] && o.fid) tasks.push(db.ref('htmlfiles/' + o.fid).remove()); });
+    if (outM.length) les.materials = outM;
+  } else if (old && old.materials) les.materials = old.materials;
   return { les: les, tasks: tasks };
 }
 /* 진도계획의 내용을 선택한 날짜의 수업(역사1/역사2)으로 한꺼번에 똑같이 등록 */
@@ -542,6 +575,7 @@ async function assignPlanImpl(p) {
   if (slots[1]) norm[1] = slots[1]; if (slots[2]) norm[2] = slots[2];
   var kinds = ['worksheet', 'summary', 'activity'], tasks = [], old = norm[slot];
   if (old) kinds.forEach(function (k) { if (old[k + 'Html']) tasks.push(db.ref('htmlfiles/' + old[k + 'Html'].id).remove()); });
+  if (old) dropMaterials(old, tasks);
   var nl = JSON.parse(JSON.stringify(plan)); delete nl.sid; delete nl.dates;
   nl.date = date; nl.slot = slot; nl.title = nl.title || String(p.title || '').slice(0, 100); nl.fromPlan = p.sid;
   for (var i = 0; i < kinds.length; i++) {
@@ -550,6 +584,7 @@ async function assignPlanImpl(p) {
     if (!f) { delete nl[kinds[i] + 'Html']; continue; }
     var nr = db.ref('htmlfiles').push(); tasks.push(nr.set({ name: f.name, html: f.html })); nl[kinds[i] + 'Html'] = { id: nr.key, name: h.name };
   }
+  if (plan.materials) nl.materials = await cloneMaterials(plan, tasks); else delete nl.materials;
   norm[slot] = nl;
   var dates = (plan.dates || []).filter(function (d) { return d !== date + '|' + slot; }); dates.push(date + '|' + slot);
   tasks.push(db.ref('lessons/' + date).set(norm));
@@ -567,6 +602,7 @@ async function lessonToPlanImpl(p) {
   var oldPlan = (await db.ref('plans/' + p.subject + '/' + p.sid).once('value')).val();
   var kinds = ['worksheet', 'summary', 'activity'], tasks = [];
   if (oldPlan) kinds.forEach(function (k) { if (oldPlan[k + 'Html']) tasks.push(db.ref('htmlfiles/' + oldPlan[k + 'Html'].id).remove()); });
+  if (oldPlan) dropMaterials(oldPlan, tasks);
   var np = JSON.parse(JSON.stringify(src)); delete np.date; delete np.slot; delete np.fromPlan; np.sid = p.sid;
   if (oldPlan && oldPlan.dates) np.dates = oldPlan.dates;
   if (copy) {
@@ -577,6 +613,7 @@ async function lessonToPlanImpl(p) {
       var nr = db.ref('htmlfiles').push(); tasks.push(nr.set({ name: f.name, html: f.html })); np[kinds[i] + 'Html'] = { id: nr.key, name: h.name };
     }
   }
+  if (copy && src.materials) np.materials = await cloneMaterials(src, tasks);
   tasks.push(db.ref('plans/' + p.subject + '/' + p.sid).set(np));
   if (!copy) {
     delete norm[fs];
@@ -602,6 +639,7 @@ async function moveLessonImpl(p) {
   var kinds = ['worksheet', 'summary', 'activity'], tasks = [];
   var old = toSlots[ts];
   if (old) kinds.forEach(function (k) { if (old[k + 'Html']) tasks.push(db.ref('htmlfiles/' + old[k + 'Html'].id).remove()); });
+  if (old) dropMaterials(old, tasks);
   var nl = JSON.parse(JSON.stringify(src)); nl.date = td; nl.slot = ts;
   if (copy) {
     for (var i = 0; i < kinds.length; i++) {
@@ -610,6 +648,7 @@ async function moveLessonImpl(p) {
       var nr = db.ref('htmlfiles').push(); tasks.push(nr.set({ name: f.name, html: f.html })); nl[kinds[i] + 'Html'] = { id: nr.key, name: h.name };
     }
   }
+  if (copy && src.materials) nl.materials = await cloneMaterials(src, tasks);
   toSlots[ts] = nl;
   if (!copy) delete fromSlots[fs];
   var save = function (date, slots) { return Object.keys(slots).length ? db.ref('lessons/' + date).set(slots) : db.ref('lessons/' + date).remove(); };
@@ -669,7 +708,7 @@ function route(action, p) {
     case 'getPlans':
       return db.ref('plans/' + p.subject).once('value').then(function (s) {
         var o = val(s), out = {};
-        Object.keys(o).forEach(function (k) { var v = o[k]; out[k] = { filled: !!(v.title || v.previewText || v.summaryText || v.activityText || v.summaryHtml || v.worksheetHtml || v.activityHtml || (v.links && (v.links.video || v.links.summary || v.links.activity))), dates: v.dates || [] }; });
+        Object.keys(o).forEach(function (k) { var v = o[k]; out[k] = { filled: !!(v.title || v.previewText || v.summaryText || v.activityText || v.summaryHtml || v.worksheetHtml || v.activityHtml || (v.materials && v.materials.length) || (v.links && (v.links.video || v.links.summary || v.links.activity))), dates: v.dates || [] }; });
         return { ok: true, plans: out };
       });
     case 'getPlan':
@@ -836,14 +875,24 @@ function lessonCards(L) {
     if (link || (!h && !hasText)) out += tile(link, ico, label, tone);
     return out;
   }
+  function matTiles() {
+    var ms = L.materials || [], nm = { text: '텍스트 자료', image: '그림 자료', html: 'HTML 자료', link: '링크 자료' }, ico = { text: 'filetext', image: 'camera', html: 'code', link: 'link' };
+    if (!ms.length) return '';
+    return '<div class="matlabel">관련 자료</div><div class="tilerow">' + ms.map(function (m, i) {
+      var t = esc(m.title || nm[m.type] || '자료');
+      if (m.type === 'link') return tile(m.url, 'link', t, 't-slate');
+      return '<button class="tile t-slate" data-mat="' + i + '"><span class="badge">' + ic(ico[m.type] || 'filetext', 28) + '</span>' + t + '</button>';
+    }).join('') + '</div>';
+  }
   function sec(n, name, desc, tiles) { return '<div class="secard"><div class="sh"><span class="num">' + n + '</span><h3>' + name + '</h3></div><p>' + desc + '</p>' + tiles + '</div>'; }
   return '<div class="secs">' +
-    sec(1, '도입', '수업에 들어가기 전, 미리 수업 내용을 만나요.', '<div class="tilerow">' + pvTile() + tile(k.video, 'video', '수업 관련 영상', 't-slate') + '</div>') +
+    sec(1, '도입', '수업에 들어가기 전, 미리 수업 내용을 만나요.', '<div class="tilerow">' + pvTile() + tile(k.video, 'video', '수업 관련 영상', 't-slate') + '</div>' + matTiles()) +
     sec(2, '수업 내용', '핵심 내용을 정리하고 학습지를 풀어요', txtTile('summary', 'book', '내용 정리 보기', 't-green') + tiles2('summary', 'filetext', '내용 정리', 't-green', k.summary, !!L.summaryText) + tiles2('worksheet', 'clip', '학습지', 't-gold', k.worksheet)) +
     sec(3, '수업 활동', '배운 내용을 활동으로 확인해요', txtTile('activity', 'target', '활동 내용 보기', 't-coral') + tiles2('activity', 'target', '수업 활동', 't-coral', k.activity, !!L.activityText)) + '</div>';
 }
 function bindLessonCards(L) {
   document.querySelectorAll('[data-pv]').forEach(function (b) { b.onclick = function () { showText('수업 미리보기', L.previewText); }; });
+  document.querySelectorAll('[data-mat]').forEach(function (b) { b.onclick = function () { var m = (L.materials || [])[Number(b.dataset.mat)]; if (!m) return; if (m.type === 'text') showText(m.title || '관련 자료', m.text); else openHtml(m.fid, m.title || m.fname); }; });
   document.querySelectorAll('[data-txt]').forEach(function (b) { b.onclick = function () { var kd = b.dataset.txt; showText(kd === 'summary' ? '내용 정리' : '수업 활동', L[kd + 'Text']); }; });
   document.querySelectorAll('[data-wh]').forEach(function (b) { b.onclick = function () { openHtml(b.dataset.wh, b.dataset.name, b.dataset.sub ? { submit: true } : null); }; });
 }
@@ -862,11 +911,42 @@ function lessonFormHtml(L, titleDefault) {
       }
       if (kind === 'worksheet') return fileField('학습지', k.worksheet);
       return (kind === 'intro' ? '' : '<label>' + a[1] + '</label><input id="l_' + kind + '" placeholder="https://" value="' + esc(k[kind]) + '">') +
-        (kind === 'intro' ? '<label>수업 미리보기 내용 (선택)</label><textarea id="l_previewText" rows="6" placeholder="학생들이 아이콘을 눌러 볼 수업 미리보기 내용을 적어 주세요.">' + esc(L.previewText) + '</textarea><label>수업 관련 영상 링크</label><input id="l_video" placeholder="https://" value="' + esc(k.video) + '">' : '') +
+        (kind === 'intro' ? '<label>수업 미리보기 내용 (선택)</label><textarea id="l_previewText" rows="6" placeholder="학생들이 아이콘을 눌러 볼 수업 미리보기 내용을 적어 주세요.">' + esc(L.previewText) + '</textarea><label>수업 관련 영상 링크</label><input id="l_video" placeholder="https://" value="' + esc(k.video) + '"><label>관련 자료 (텍스트·그림·HTML 파일·링크)</label><div id="matbox">' + (L.materials || []).map(function (mt) { return '<div class="matrow" data-mid="' + esc(mt.id) + '"><b style="flex:1">[' + ({ text: '텍스트', image: '그림', html: 'HTML', link: '링크' }[mt.type] || '') + '] ' + esc(mt.title || mt.fname || mt.url || '') + '</b><label style="margin:0"><input type="checkbox" class="mdel" style="width:auto;margin:0 6px 0 0;vertical-align:middle">삭제</label></div>'; }).join('') + '</div><button type="button" class="chip soft" id="matadd" style="margin:4px 0 10px">+ 자료 추가</button>' : '') +
         (kind === 'summary' ? '<label>내용 정리 내용 입력 (선택)</label><textarea id="l_summaryText" rows="5" placeholder="학생들이 볼 내용 정리를 적어 주세요.">' + esc(L.summaryText) + '</textarea>' + fileField('내용 정리', '')
           : kind === 'activity' ? '<label>수업 활동 내용 입력 (선택)</label><textarea id="l_activityText" rows="5" placeholder="학생들이 할 수업 활동 내용을 적어 주세요.">' + esc(L.activityText) + '</textarea>' + fileField('수업 활동', '') : '');
     }).join('');
 }
+var MAT_FORM = {
+  text: '<textarea class="mv" rows="4" placeholder="학생들에게 보여 줄 글을 적어 주세요."></textarea>',
+  image: '<input class="mv" type="file" accept="image/*">',
+  html: '<input class="mv" type="file" accept=".html,.htm,text/html">',
+  link: '<input class="mv" placeholder="https://">'
+};
+function bindLessonForm(m) {
+  var add = $('#matadd', m); if (!add) return;
+  add.onclick = function () {
+    var r = document.createElement('div'); r.className = 'matrow new';
+    r.innerHTML = '<select class="mt"><option value="text">텍스트</option><option value="image">그림</option><option value="html">HTML 파일</option><option value="link">링크</option></select><input class="mti" placeholder="제목 (선택)"><button type="button" class="mx" title="이 자료 빼기">×</button><div class="mc">' + MAT_FORM.text + '</div>';
+    r.querySelector('.mt').onchange = function () { r.querySelector('.mc').innerHTML = MAT_FORM[this.value]; };
+    r.querySelector('.mx').onclick = function () { r.remove(); };
+    $('#matbox', m).appendChild(r);
+  };
+}
+function readImageAsHtml(f) {
+  return new Promise(function (res, rej) {
+    var u = URL.createObjectURL(f), im = new Image();
+    im.onload = function () {
+      var sc = Math.min(1, 1600 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+      c.width = Math.round(im.width * sc); c.height = Math.round(im.height * sc);
+      var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(u);
+      res('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;background:#222;display:flex;align-items:center;justify-content:center;min-height:100vh"><img src="' + c.toDataURL('image/jpeg', 0.85) + '" style="max-width:100%;height:auto">');
+    };
+    im.onerror = function () { URL.revokeObjectURL(u); rej(new Error('그림을 읽지 못했어요. JPG나 PNG 파일을 올려 주세요.')); };
+    im.src = u;
+  });
+}
+function readTextFile(f) { return new Promise(function (res, rej) { var fr = new FileReader(); fr.onload = function () { res(fr.result); }; fr.onerror = function () { rej(new Error('파일을 읽지 못했어요.')); }; fr.readAsText(f, 'utf-8'); }); }
 /* 양식에 입력한 값을 읽어 저장용 자료로 만든다(HTML 파일은 글자로 읽음) */
 function readLessonForm(m) {
   var kinds = ['worksheet', 'summary', 'activity'], files = {}, reads = [], tooBig = false;
@@ -879,8 +959,20 @@ function readLessonForm(m) {
     }
   });
   if (tooBig) return Promise.reject(new Error('파일이 너무 커요. 4MB 이하로 올려 주세요.'));
+  var mats = [], box = $('#matbox', m);
+  if (box) Array.prototype.forEach.call(box.querySelectorAll('.matrow'), function (r) {
+    if (r.dataset.mid) { if (!r.querySelector('.mdel').checked) mats.push({ mid: r.dataset.mid }); return; }
+    var ty = r.querySelector('.mt').value, v = r.querySelector('.mv'), it = { type: ty, title: r.querySelector('.mti').value }, idx = mats.push(it) - 1;
+    if (ty === 'text') it.text = v.value; else if (ty === 'link') it.url = v.value;
+    else if (v.files[0]) {
+      var f = v.files[0]; it.name = f.name;
+      if (f.size > 12 * 1024 * 1024 || (ty === 'html' && f.size > 4 * 1024 * 1024)) { tooBig = true; return; }
+      reads.push((ty === 'image' ? readImageAsHtml(f) : readTextFile(f)).then(function (h) { it.html = h; }));
+    }
+  });
+  if (tooBig) return Promise.reject(new Error('파일이 너무 커요. HTML은 4MB, 그림은 12MB 이하로 올려 주세요.'));
   return Promise.all(reads).then(function () {
-    return { title: $('#lt', m).value, summaryText: $('#l_summaryText', m).value, activityText: $('#l_activityText', m).value, previewText: $('#l_previewText', m).value, files: files,
+    return { materials: box ? mats : undefined, title: $('#lt', m).value, summaryText: $('#l_summaryText', m).value, activityText: $('#l_activityText', m).value, previewText: $('#l_previewText', m).value, files: files,
       links: { video: $('#l_video', m).value, summary: $('#l_summary', m).value, activity: $('#l_activity', m).value } };
   });
 }
@@ -942,7 +1034,7 @@ function lessonView(date, slot) {
       };
     };
     if (S.token) $('#ed').onclick = function () {
-      var m = modal('<h3>' + esc(date) + ' 역사' + slot + ' 등록</h3>' + lessonFormHtml(L) + '<div id="le" class="msg"></div><button class="btn" id="ls" style="width:100%">저장</button>');
+      var m = modal('<h3>' + esc(date) + ' 역사' + slot + ' 등록</h3>' + lessonFormHtml(L) + '<div id="le" class="msg"></div><button class="btn" id="ls" style="width:100%">저장</button>'); bindLessonForm(m);
       $('#ls', m).onclick = function () {
         var btn = this; btn.disabled = true; msg($('#le', m), '저장 중…', true);
         readLessonForm(m).then(function (pl) { return api('saveLesson', Object.assign({ date: date, slot: slot }, pl)); })
@@ -1000,7 +1092,7 @@ function planItemView(sj, sid) {
     bindLessonCards(L);
     document.querySelectorAll('[data-ld]').forEach(function (b) { b.onclick = function () { var a = b.dataset.ld.split('|'); lessonView(a[0], Number(a[1])); }; });
     $('#ped').onclick = function () {
-      var m = modal('<h3>' + esc(P.name) + ' 진도계획 입력</h3><p style="margin:0 0 6px;color:var(--muted)">' + esc(info.s.title) + '</p>' + lessonFormHtml(L, info.s.title) + '<div id="le" class="msg"></div><button class="btn" id="ls" style="width:100%">저장</button>');
+      var m = modal('<h3>' + esc(P.name) + ' 진도계획 입력</h3><p style="margin:0 0 6px;color:var(--muted)">' + esc(info.s.title) + '</p>' + lessonFormHtml(L, info.s.title) + '<div id="le" class="msg"></div><button class="btn" id="ls" style="width:100%">저장</button>'); bindLessonForm(m);
       $('#ls', m).onclick = function () {
         var btn = this; btn.disabled = true; msg($('#le', m), '저장 중…', true);
         readLessonForm(m).then(function (pl) { return api('savePlan', Object.assign({ subject: sj, sid: sid }, pl)); })
