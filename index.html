@@ -871,7 +871,7 @@ function lessonCards(L) {
   }
   function tiles2(kind, ico, label, tone, link, hasText) {
     var h = L[kind + 'Html'], out = '';
-    if (h) out += '<button class="tile ' + tone + '" data-wh="' + esc(h.id) + '" data-name="' + esc(h.name) + '"' + (kind === 'worksheet' || kind === 'homework' ? ' data-sub="1"' : '') + '><span class="badge">' + ic(ico, 28) + '</span>' + (link ? label + ' (HTML)' : label) + '</button>';
+    if (h) out += '<button class="tile ' + tone + '" data-wh="' + esc(h.id) + '" data-name="' + esc(h.name) + '"' + (kind === 'worksheet' ? ' data-sub="1"' : kind === 'homework' ? ' data-sub="hw"' : '') + '><span class="badge">' + ic(ico, 28) + '</span>' + (link ? label + ' (HTML)' : label) + '</button>';
     if (link || (!h && !hasText)) out += tile(link, ico, label, tone);
     return out;
   }
@@ -894,7 +894,7 @@ function bindLessonCards(L) {
   document.querySelectorAll('[data-pv]').forEach(function (b) { b.onclick = function () { showText('수업 미리보기', L.previewText); }; });
   document.querySelectorAll('[data-mat]').forEach(function (b) { b.onclick = function () { var m = (L.materials || [])[Number(b.dataset.mat)]; if (!m) return; if (m.type === 'text') showText(m.title || '관련 자료', m.text); else openHtml(m.fid, m.title || m.fname); }; });
   document.querySelectorAll('[data-txt]').forEach(function (b) { b.onclick = function () { var kd = b.dataset.txt; showText(kd === 'summary' ? '내용 정리' : '수업 활동', L[kd + 'Text']); }; });
-  document.querySelectorAll('[data-wh]').forEach(function (b) { b.onclick = function () { openHtml(b.dataset.wh, b.dataset.name, b.dataset.sub ? { submit: true } : null); }; });
+  document.querySelectorAll('[data-wh]').forEach(function (b) { b.onclick = function () { openHtml(b.dataset.wh, b.dataset.name, b.dataset.sub ? { submit: true, tag: b.dataset.sub === 'hw' ? '[과제] ' : '' } : null); }; });
 }
 /* 입력 양식(제목·내용·링크·HTML 파일) */
 function lessonFormHtml(L, titleDefault) {
@@ -1209,7 +1209,7 @@ function openHtml(id, name, opts) {
         if (!confirm('지금 쓴 답안을 제출할까요?\n제출하면 선생님 노션에 바로 등록돼요.')) return;
         busy = true; btn.disabled = true; say('제출 중…', 'busy');
         collectWorksheet(f).then(function (c) {
-          return api('submitWorksheet', { cls: me.cls, no: me.no, name: me.name, title: title.replace(/\.html?$/i, ''), lesson: S.ctx || '', html: c.html, answers: c.answers });
+          return api('submitWorksheet', { cls: me.cls, no: me.no, name: me.name, title: (opts.tag || '') + title.replace(/\.html?$/i, ''), lesson: (opts.tag ? '과제 · ' : '') + (S.ctx || ''), html: c.html, answers: c.answers });
         }).then(function () { cnt++; say('제출 완료!' + (cnt > 1 ? ' (' + cnt + '번째)' : ''), 'ok'); btn.lastChild.textContent = '다시 제출'; })
           .catch(function (e) { say(e.message, 'err'); }).then(function () { busy = false; btn.disabled = false; });
       };
