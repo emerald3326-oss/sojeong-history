@@ -530,7 +530,7 @@ function mergeLesson(old, p, base) {
   var les = Object.assign({}, base, { title: String(p.title || '').slice(0, 100), body: '', summaryText: String(p.summaryText || '').slice(0, 2000), activityText: String(p.activityText || '').slice(0, 2000), previewText: String(p.previewText || '').slice(0, 3000), links: links });
   var tasks = [], F = p.files || {};
   links.worksheet = old && old.links && old.links.worksheet ? old.links.worksheet : '';
-  ['worksheet', 'summary', 'activity'].forEach(function (kind) {
+  ['worksheet', 'summary', 'activity', 'homework'].forEach(function (kind) {
     var fld = kind + 'Html', oldF = old && old[fld] ? old[fld] : null, req = F[kind] || {};
     if (oldF) les[fld] = oldF;
     if (req.html) {
@@ -573,7 +573,7 @@ async function assignPlanImpl(p) {
   if (!plan) throw new Error('진도계획에 입력한 내용이 없어요. 먼저 내용을 입력해 주세요.');
   var slots = slotsOf((await db.ref('lessons/' + date).once('value')).val()), norm = {};
   if (slots[1]) norm[1] = slots[1]; if (slots[2]) norm[2] = slots[2];
-  var kinds = ['worksheet', 'summary', 'activity'], tasks = [], old = norm[slot];
+  var kinds = ['worksheet', 'summary', 'activity', 'homework'], tasks = [], old = norm[slot];
   if (old) kinds.forEach(function (k) { if (old[k + 'Html']) tasks.push(db.ref('htmlfiles/' + old[k + 'Html'].id).remove()); });
   if (old) dropMaterials(old, tasks);
   var nl = JSON.parse(JSON.stringify(plan)); delete nl.sid; delete nl.dates;
@@ -600,7 +600,7 @@ async function lessonToPlanImpl(p) {
   if (slots[1]) norm[1] = slots[1]; if (slots[2]) norm[2] = slots[2];
   var src = norm[fs]; if (!src) throw new Error('옮길 수업을 찾을 수 없어요.');
   var oldPlan = (await db.ref('plans/' + p.subject + '/' + p.sid).once('value')).val();
-  var kinds = ['worksheet', 'summary', 'activity'], tasks = [];
+  var kinds = ['worksheet', 'summary', 'activity', 'homework'], tasks = [];
   if (oldPlan) kinds.forEach(function (k) { if (oldPlan[k + 'Html']) tasks.push(db.ref('htmlfiles/' + oldPlan[k + 'Html'].id).remove()); });
   if (oldPlan) dropMaterials(oldPlan, tasks);
   var np = JSON.parse(JSON.stringify(src)); delete np.date; delete np.slot; delete np.fromPlan; np.sid = p.sid;
@@ -636,7 +636,7 @@ async function moveLessonImpl(p) {
   var fromSlots = norm((await db.ref('lessons/' + fd).once('value')).val());
   var toSlots = fd === td ? fromSlots : norm((await db.ref('lessons/' + td).once('value')).val());
   var src = fromSlots[fs]; if (!src) throw new Error('옮길 수업을 찾을 수 없어요.');
-  var kinds = ['worksheet', 'summary', 'activity'], tasks = [];
+  var kinds = ['worksheet', 'summary', 'activity', 'homework'], tasks = [];
   var old = toSlots[ts];
   if (old) kinds.forEach(function (k) { if (old[k + 'Html']) tasks.push(db.ref('htmlfiles/' + old[k + 'Html'].id).remove()); });
   if (old) dropMaterials(old, tasks);
@@ -701,14 +701,14 @@ function route(action, p) {
         mg.tasks.push(db.ref('lessons/' + p.date).set(upd));
         return Promise.all(mg.tasks).then(function () { return mg.les; });
       }).then(function (les) {
-        var hs = ['summary', 'worksheet', 'activity'].filter(function (x) { return les[x + 'Html']; });
+        var hs = ['summary', 'worksheet', 'activity', 'homework'].filter(function (x) { return les[x + 'Html']; });
         backend('log', { type: '수업', date: p.date, title: '[역사' + slot + '] ' + les.title + (hs.length ? ' [HTML ' + hs.join('/') + ']' : ''), body: les.body, extra: les.links }).catch(function () {});
         return { ok: true };
       });
     case 'getPlans':
       return db.ref('plans/' + p.subject).once('value').then(function (s) {
         var o = val(s), out = {};
-        Object.keys(o).forEach(function (k) { var v = o[k]; out[k] = { filled: !!(v.title || v.previewText || v.summaryText || v.activityText || v.summaryHtml || v.worksheetHtml || v.activityHtml || (v.materials && v.materials.length) || (v.links && (v.links.video || v.links.summary || v.links.activity))), dates: v.dates || [] }; });
+        Object.keys(o).forEach(function (k) { var v = o[k]; out[k] = { filled: !!(v.title || v.previewText || v.summaryText || v.activityText || v.summaryHtml || v.worksheetHtml || v.activityHtml || v.homeworkHtml || (v.materials && v.materials.length) || (v.links && (v.links.video || v.links.summary || v.links.activity))), dates: v.dates || [] }; });
         return { ok: true, plans: out };
       });
     case 'getPlan':
@@ -871,7 +871,7 @@ function lessonCards(L) {
   }
   function tiles2(kind, ico, label, tone, link, hasText) {
     var h = L[kind + 'Html'], out = '';
-    if (h) out += '<button class="tile ' + tone + '" data-wh="' + esc(h.id) + '" data-name="' + esc(h.name) + '"' + (kind === 'worksheet' ? ' data-sub="1"' : '') + '><span class="badge">' + ic(ico, 28) + '</span>' + (link ? label + ' (HTML)' : label) + '</button>';
+    if (h) out += '<button class="tile ' + tone + '" data-wh="' + esc(h.id) + '" data-name="' + esc(h.name) + '"' + (kind === 'worksheet' || kind === 'homework' ? ' data-sub="1"' : '') + '><span class="badge">' + ic(ico, 28) + '</span>' + (link ? label + ' (HTML)' : label) + '</button>';
     if (link || (!h && !hasText)) out += tile(link, ico, label, tone);
     return out;
   }
@@ -888,7 +888,7 @@ function lessonCards(L) {
   return '<div class="secs">' +
     sec(1, '도입', '수업에 들어가기 전, 미리 수업 내용을 만나요.', '<div class="tilerow">' + pvTile() + tile(k.video, 'video', '수업 관련 영상', 't-slate') + '</div>' + matTiles()) +
     sec(2, '수업 내용', '핵심 내용을 정리하고 학습지를 풀어요', txtTile('summary', 'book', '내용 정리 보기', 't-green') + tiles2('summary', 'filetext', '내용 정리', 't-green', k.summary, !!L.summaryText) + tiles2('worksheet', 'clip', '학습지', 't-gold', k.worksheet)) +
-    sec(3, '수업 활동', '배운 내용을 활동으로 확인해요', txtTile('activity', 'target', '활동 내용 보기', 't-coral') + tiles2('activity', 'target', '수업 활동', 't-coral', k.activity, !!L.activityText)) + '</div>';
+    sec(3, '수업 활동', '배운 내용을 활동으로 확인해요', txtTile('activity', 'target', '활동 내용 보기', 't-coral') + tiles2('activity', 'target', '수업 활동', 't-coral', k.activity, !!L.activityText) + tiles2('homework', 'notebook', '과제', 't-gold', '')) + '</div>';
 }
 function bindLessonCards(L) {
   document.querySelectorAll('[data-pv]').forEach(function (b) { b.onclick = function () { showText('수업 미리보기', L.previewText); }; });
@@ -900,7 +900,7 @@ function bindLessonCards(L) {
 function lessonFormHtml(L, titleDefault) {
   L = L || {}; var k = L.links || {};
   return '<label>제목</label><input id="lt" value="' + esc(L.title || titleDefault || '') + '">' +
-    ['intro|', 'summary|내용 정리 링크', 'worksheet|학습지', 'activity|수업 활동 링크'].map(function (x) {
+    ['intro|', 'summary|내용 정리 링크', 'worksheet|학습지', 'activity|수업 활동 링크', 'homework|과제'].map(function (x) {
       var a = x.split('|'), kind = a[0];
       function fileField(label, legacy) {
         var cur = L[kind + 'Html'];
@@ -910,6 +910,7 @@ function lessonFormHtml(L, titleDefault) {
           '<input id="f_' + kind + '" type="file" accept=".html,.htm,text/html"><div style="color:var(--muted);font-size:.9rem;margin:-6px 0 10px">' + (cur || legacy ? '새 파일을 고르면 지금 파일이 바뀌어요.' : 'HTML 파일을 올려 주세요.') + '</div>';
       }
       if (kind === 'worksheet') return fileField('학습지', k.worksheet);
+      if (kind === 'homework') return fileField('과제', '');
       return (kind === 'intro' ? '' : '<label>' + a[1] + '</label><input id="l_' + kind + '" placeholder="https://" value="' + esc(k[kind]) + '">') +
         (kind === 'intro' ? '<label>수업 미리보기 내용 (선택)</label><textarea id="l_previewText" rows="6" placeholder="학생들이 아이콘을 눌러 볼 수업 미리보기 내용을 적어 주세요.">' + esc(L.previewText) + '</textarea><label>수업 관련 영상 링크</label><input id="l_video" placeholder="https://" value="' + esc(k.video) + '"><label>관련 자료 (텍스트·그림·HTML 파일·링크)</label><div id="matbox">' + (L.materials || []).map(function (mt) { return '<div class="matrow" data-mid="' + esc(mt.id) + '"><b style="flex:1">[' + ({ text: '텍스트', image: '그림', html: 'HTML', link: '링크' }[mt.type] || '') + '] ' + esc(mt.title || mt.fname || mt.url || '') + '</b><label style="margin:0"><input type="checkbox" class="mdel" style="width:auto;margin:0 6px 0 0;vertical-align:middle">삭제</label></div>'; }).join('') + '</div><button type="button" class="chip soft" id="matadd" style="margin:4px 0 10px">+ 자료 추가</button>' : '') +
         (kind === 'summary' ? '<label>내용 정리 내용 입력 (선택)</label><textarea id="l_summaryText" rows="5" placeholder="학생들이 볼 내용 정리를 적어 주세요.">' + esc(L.summaryText) + '</textarea>' + fileField('내용 정리', '')
@@ -949,7 +950,7 @@ function readImageAsHtml(f) {
 function readTextFile(f) { return new Promise(function (res, rej) { var fr = new FileReader(); fr.onload = function () { res(fr.result); }; fr.onerror = function () { rej(new Error('파일을 읽지 못했어요.')); }; fr.readAsText(f, 'utf-8'); }); }
 /* 양식에 입력한 값을 읽어 저장용 자료로 만든다(HTML 파일은 글자로 읽음) */
 function readLessonForm(m) {
-  var kinds = ['worksheet', 'summary', 'activity'], files = {}, reads = [], tooBig = false;
+  var kinds = ['worksheet', 'summary', 'activity', 'homework'], files = {}, reads = [], tooBig = false;
   kinds.forEach(function (kind) {
     var f = $('#f_' + kind, m).files[0], rm = $('#rm_' + kind, m);
     files[kind] = { remove: !!(rm && rm.checked) };
