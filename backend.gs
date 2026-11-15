@@ -198,6 +198,10 @@ function folder_() {
   const it = DriveApp.getFoldersByName(CFG.DRIVE_FOLDER_NAME);
   return it.hasNext() ? it.next() : DriveApp.createFolder(CFG.DRIVE_FOLDER_NAME);
 }
+function sub_(name) {
+  const root = folder_(), it = root.getFoldersByName(name);
+  return it.hasNext() ? it.next() : root.createFolder(name);
+}
 function cleanName_(v, max) { return String(v || '').replace(/[\\/:*?"<>|\r\n\t]/g, '').trim().slice(0, max || 40); }
 
 function submitFile_(b, user) {
@@ -267,7 +271,8 @@ function submitFile_(b, user) {
 function submitWorksheet_(b, user) {
   const name = cleanName_(b.name, 20), cls = cleanName_(b.cls, 10), no = cleanName_(b.no, 5);
   if (!name) throw new Error('이름을 알 수 없어요. 학교 입구에서 이름을 입력하고 들어와 주세요.');
-  const title = cleanName_(b.title, 80) || '학습지';
+  const isHw = b.kind === 'hw', kindName = isHw ? '과제' : '학습지';
+  const title = cleanName_(b.title, 80) || kindName;
   const lesson = String(b.lesson || '').slice(0, 150);
   const html = String(b.html || '');
   if (!html) throw new Error('제출할 내용이 없어요.');
@@ -282,7 +287,7 @@ function submitWorksheet_(b, user) {
   const today = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
   const stamp = Utilities.formatDate(new Date(), 'Asia/Seoul', 'MMdd_HHmmss');
   const fname = [cls, no, name, title, stamp].filter(String).join('_') + '.html';
-  const file = folder_().createFile(Utilities.newBlob(html, 'text/html', fname));
+  const file = (isHw ? sub_('과제') : folder_()).createFile(Utilities.newBlob(html, 'text/html', fname));
   const url = file.getUrl();
 
   const token = PropertiesService.getScriptProperties().getProperty('NOTION_TOKEN');
@@ -290,7 +295,7 @@ function submitWorksheet_(b, user) {
   const props = {
     '학생 이름': { title: [{ text: { content: name } }] },
     '학년·반': { rich_text: [{ text: { content: cls } }] },
-    '과제명': { rich_text: [{ text: { content: (title + ' (학습지)').slice(0, 200) } }] },
+    '과제명': { rich_text: [{ text: { content: (title + ' (' + kindName + ')').slice(0, 200) } }] },
     '제출 링크': { url: url },
     '제출일': { date: { start: today } },
     '확인 상태': { status: { name: '제출 완료' } }
@@ -314,7 +319,7 @@ function submitWorksheet_(b, user) {
   });
   const ok = res.getResponseCode() === 200;
   const summary = answers.map(function (x) { return String(x.q || '').slice(0, 30) + ': ' + String(x.a || '').slice(0, 60); }).join(' | ');
-  append_('보고서', { date: today, cls: cls, no: no, name: name, title: '[학습지] ' + title, body: summary, link: url, status: ok ? '노션 등록' : '노션 실패' });
+  append_('보고서', { date: today, cls: cls, no: no, name: name, title: '[' + kindName + '] ' + title, body: summary, link: url, status: ok ? '노션 등록' : '노션 실패' });
   if (!ok) throw new Error('노션 등록 실패(' + res.getResponseCode() + '). 답안은 드라이브에 저장됐어요. 선생님께 알려 주세요.');
   return { ok: true };
 }
