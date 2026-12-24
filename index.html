@@ -1007,7 +1007,7 @@ function lessonView(date, slot) {
     if (S.token && r.lesson) $('#lp').onclick = function () {
       var sj0 = slot === 2 ? 'h2' : 'h1';
       var m = modal('<h3>진도계획으로 옮기기</h3><p style="margin:0 0 8px;color:var(--muted)">지금 수업: ' + esc(date) + ' · ' + slot + '학년' + (L.title ? ' · ' + esc(L.title) : '') + '</p>' +
-        '<label>과목</label><select id="ps"><option value="h1">역사1</option><option value="h2">역사2</option></select>' +
+        '<label>과목</label><select id="ps">' + Object.keys(PLAN_DATA).map(function (k) { return '<option value="' + k + '">' + esc(PLAN_DATA[k].name) + '</option>'; }).join('') + '</select>' +
         '<label>대단원</label><select id="pu"></select><label>중단원</label><select id="pm"></select><label>소단원</label><select id="pt"></select>' +
         '<label>방식</label><select id="pmd"><option value="copy">복사 (달력의 수업은 그대로 둬요)</option><option value="move">옮기기 (달력의 수업은 비워져요)</option></select>' +
         '<div id="pe" class="msg"></div><button class="btn" id="pb" style="width:100%">실행</button>');
@@ -1060,7 +1060,6 @@ function lessonView(date, slot) {
 
 /* ---------- 진도계획 (역사1·역사2) ---------- */
 var CUSTOM_SUBJ = { k1: '한국사1', k2: '한국사2', w: '세계사', e: '동아시아사' };
-Object.keys(CUSTOM_SUBJ).forEach(function (k) { PLAN_DATA[k] = { id: k, name: CUSTOM_SUBJ[k], units: [], custom: true, raw: [] }; });
 function loadCustom(sj) {
   return db.ref('plancfg/' + sj).once('value').then(function (sn) {
     var v = sn.val() || {}, us = v.units || []; if (!Array.isArray(us)) us = Object.keys(us).map(function (k) { return us[k]; });
