@@ -115,10 +115,13 @@ label{font-weight:500;font-size:.95rem}
 .cal .d b{font-weight:700}
 .cal .d.has{background:var(--primary-soft)}
 .cal .d.today{box-shadow:inset 0 0 0 2.5px var(--accent)}
-.slots{display:flex;gap:6px;margin-top:auto}
+.slots{display:flex;flex-wrap:wrap;gap:3px;margin-top:auto}
+.cal .sl{height:22px;padding:0 6px;font-size:.78rem;white-space:nowrap;gap:0}.cal .sl .ic{display:none}.sl em.hk{font-size:.78rem}
 .sl{display:inline-flex;align-items:center;gap:3px;height:26px;padding:0 9px;border-radius:999px;border:1.5px solid var(--line);color:var(--muted);font-size:.85rem;background:#fff}
 .sl.on{background:var(--primary);border-color:var(--primary);color:#fff}
 .sl.s2.on{background:var(--gold-deep);border-color:var(--gold-deep)}
+.sl em.hk{font-style:normal}
+.sl.s3.on{background:#7A5C9E;border-color:#7A5C9E}
 .cal .d.empty{visibility:hidden}
 
 /* 수업 화면 */
@@ -229,6 +232,7 @@ button.tile{border:0;width:100%;font-family:var(--f-label);cursor:pointer}
   .cal{gap:4px}.cal .dow{font-size:.9rem}
   .cal .d{min-height:62px;padding:5px 5px;border-radius:12px;font-size:.95rem;min-width:0}
   .slots{gap:3px;flex-wrap:wrap}
+  .sl em.hk{display:none}
   .sl{height:19px;padding:0 5px;font-size:.7rem;gap:0}.sl .ic{display:none}
   .secs{gap:14px}.secard{padding:20px}
   .tile{min-height:104px;font-size:1.4rem}
@@ -467,6 +471,7 @@ function backend(action, p) {
   }).then(function (r) { return r.json(); }).then(function (j) { if (!j.ok) throw new Error(j.error || '오류'); return j; });
 }
 function val(snap) { return snap.val() || {}; }
+function pickSlot(v) { v = Number(v); return v === 2 || v === 3 ? v : 1; }
 function slotsOf(v) { if (!v) return {}; return v.title !== undefined ? { 1: v } : v; }
 /* ---------- 아이콘 ---------- */
 var IC = {
@@ -567,12 +572,12 @@ function mergeLesson(old, p, base) {
 }
 /* 진도계획의 내용을 선택한 날짜의 수업(역사1/역사2)으로 한꺼번에 똑같이 등록 */
 async function assignPlanImpl(p) {
-  var date = String(p.date), slot = String(p.subject) === 'h2' ? 2 : 1;
+  var date = String(p.date), slot = p.slot ? pickSlot(p.slot) : (String(p.subject) === 'h2' ? 2 : 1);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('날짜를 선택해 주세요.');
   var plan = (await db.ref('plans/' + p.subject + '/' + p.sid).once('value')).val();
   if (!plan) throw new Error('진도계획에 입력한 내용이 없어요. 먼저 내용을 입력해 주세요.');
   var slots = slotsOf((await db.ref('lessons/' + date).once('value')).val()), norm = {};
-  if (slots[1]) norm[1] = slots[1]; if (slots[2]) norm[2] = slots[2];
+  [1, 2, 3].forEach(function (k) { if (slots[k]) norm[k] = slots[k]; });
   var kinds = ['worksheet', 'summary', 'activity', 'homework'], tasks = [], old = norm[slot];
   if (old) kinds.forEach(function (k) { if (old[k + 'Html']) tasks.push(db.ref('htmlfiles/' + old[k + 'Html'].id).remove()); });
   if (old) dropMaterials(old, tasks);
@@ -590,14 +595,14 @@ async function assignPlanImpl(p) {
   tasks.push(db.ref('lessons/' + date).set(norm));
   tasks.push(db.ref('plans/' + p.subject + '/' + p.sid + '/dates').set(dates));
   await Promise.all(tasks);
-  backend('log', { type: '수업', date: date, title: '[역사' + slot + ' 진도계획 등록] ' + (nl.title || ''), body: '', extra: {} }).catch(function () {});
+  backend('log', { type: '수업', date: date, title: '[' + slot + '학년 진도계획 등록] ' + (nl.title || ''), body: '', extra: {} }).catch(function () {});
   return { ok: true };
 }
 /* 달력에 등록한 수업을 진도계획의 소단원으로 복사/옮기기 */
 async function lessonToPlanImpl(p) {
-  var fd = String(p.fromDate), fs = Number(p.fromSlot) === 2 ? 2 : 1, copy = p.mode !== 'move';
+  var fd = String(p.fromDate), fs = pickSlot(p.fromSlot), copy = p.mode !== 'move';
   var slots = slotsOf((await db.ref('lessons/' + fd).once('value')).val()), norm = {};
-  if (slots[1]) norm[1] = slots[1]; if (slots[2]) norm[2] = slots[2];
+  [1, 2, 3].forEach(function (k) { if (slots[k]) norm[k] = slots[k]; });
   var src = norm[fs]; if (!src) throw new Error('옮길 수업을 찾을 수 없어요.');
   var oldPlan = (await db.ref('plans/' + p.subject + '/' + p.sid).once('value')).val();
   var kinds = ['worksheet', 'summary', 'activity', 'homework'], tasks = [];
@@ -625,14 +630,14 @@ async function lessonToPlanImpl(p) {
     }
   }
   await Promise.all(tasks);
-  backend('log', { type: '수업', date: fd, title: '[역사' + fs + (copy ? ' → 진도계획 복사' : ' → 진도계획 이동') + '] ' + (np.title || ''), body: '', extra: {} }).catch(function () {});
+  backend('log', { type: '수업', date: fd, title: '[' + fs + '학년' + (copy ? ' → 진도계획 복사' : ' → 진도계획 이동') + '] ' + (np.title || ''), body: '', extra: {} }).catch(function () {});
   return { ok: true };
 }
 async function moveLessonImpl(p) {
-  var fd = String(p.fromDate), td = String(p.toDate), fs = Number(p.fromSlot) === 2 ? 2 : 1, ts = Number(p.toSlot) === 2 ? 2 : 1, copy = p.mode === 'copy';
+  var fd = String(p.fromDate), td = String(p.toDate), fs = pickSlot(p.fromSlot), ts = pickSlot(p.toSlot), copy = p.mode === 'copy';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(td)) throw new Error('날짜를 선택해 주세요.');
   if (fd === td && fs === ts) throw new Error('같은 수업이에요. 다른 날짜나 수업을 골라 주세요.');
-  var norm = function (v) { var o = slotsOf(v), r = {}; if (o[1]) r[1] = o[1]; if (o[2]) r[2] = o[2]; return r; };
+  var norm = function (v) { var o = slotsOf(v), r = {}; [1, 2, 3].forEach(function (k) { if (o[k]) r[k] = o[k]; }); return r; };
   var fromSlots = norm((await db.ref('lessons/' + fd).once('value')).val());
   var toSlots = fd === td ? fromSlots : norm((await db.ref('lessons/' + td).once('value')).val());
   var src = fromSlots[fs]; if (!src) throw new Error('옮길 수업을 찾을 수 없어요.');
@@ -654,7 +659,7 @@ async function moveLessonImpl(p) {
   var save = function (date, slots) { return Object.keys(slots).length ? db.ref('lessons/' + date).set(slots) : db.ref('lessons/' + date).remove(); };
   tasks.push(save(td, toSlots)); if (!copy && fd !== td) tasks.push(save(fd, fromSlots));
   await Promise.all(tasks);
-  backend('log', { type: '수업', date: td, title: '[역사' + ts + (copy ? ' 복사' : ' 이동') + ' ← ' + fd + ' 역사' + fs + '] ' + (nl.title || ''), body: '', extra: {} }).catch(function () {});
+  backend('log', { type: '수업', date: td, title: '[' + ts + '학년' + (copy ? ' 복사' : ' 이동') + ' ← ' + fd + ' ' + fs + '학년] ' + (nl.title || ''), body: '', extra: {} }).catch(function () {});
   return { ok: true };
 }
 function route(action, p) {
@@ -679,7 +684,7 @@ function route(action, p) {
         Object.keys(all).forEach(function (d) {
           if (d.indexOf(p.ym) !== 0) return;
           var sl = slotsOf(all[d]), o = {};
-          [1, 2].forEach(function (k) { if (sl[k]) o[k] = sl[k].title || ('역사' + k); });
+          [1, 2, 3].forEach(function (k) { if (sl[k]) o[k] = sl[k].title || (k + '학년'); });
           if (o[1] || o[2]) days[d] = o;
         });
         return { ok: true, days: days, today: todayStr() };
@@ -688,21 +693,20 @@ function route(action, p) {
       return moveLessonImpl(p);
     case 'getLesson':
       return db.ref('lessons/' + p.date).once('value').then(function (s) {
-        var sl = slotsOf(s.val()), k = Number(p.slot) === 2 ? 2 : 1;
-        return { ok: true, lesson: sl[k] || null, slots: { 1: !!sl[1], 2: !!sl[2] } };
+        var sl = slotsOf(s.val()), k = pickSlot(p.slot);
+        return { ok: true, lesson: sl[k] || null, slots: { 1: !!sl[1], 2: !!sl[2], 3: !!sl[3] } };
       });
     case 'saveLesson':
-      var slot = Number(p.slot) === 2 ? 2 : 1;
+      var slot = pickSlot(p.slot);
       return db.ref('lessons/' + p.date).once('value').then(function (s) {
         var upd = slotsOf(s.val()), old = upd[slot] || null;
         var mg = mergeLesson(old, p, { date: p.date, slot: slot });
-        upd = { 1: upd[1] || null, 2: upd[2] || null }; upd[slot] = mg.les;
-        if (!upd[1]) delete upd[1]; if (!upd[2]) delete upd[2];
+        var cur = upd; upd = {}; [1, 2, 3].forEach(function (k) { if (cur[k]) upd[k] = cur[k]; }); upd[slot] = mg.les;
         mg.tasks.push(db.ref('lessons/' + p.date).set(upd));
         return Promise.all(mg.tasks).then(function () { return mg.les; });
       }).then(function (les) {
         var hs = ['summary', 'worksheet', 'activity', 'homework'].filter(function (x) { return les[x + 'Html']; });
-        backend('log', { type: '수업', date: p.date, title: '[역사' + slot + '] ' + les.title + (hs.length ? ' [HTML ' + hs.join('/') + ']' : ''), body: les.body, extra: les.links }).catch(function () {});
+        backend('log', { type: '수업', date: p.date, title: '[' + slot + '학년] ' + les.title + (hs.length ? ' [HTML ' + hs.join('/') + ']' : ''), body: les.body, extra: les.links }).catch(function () {});
         return { ok: true };
       });
     case 'getPlans':
@@ -844,7 +848,7 @@ function calendarView(ym) {
     for (var n = 1; n <= last; n++) {
       var ds = S.ym + '-' + ('0' + n).slice(-2), dw = (first + n - 1) % 7;
       var dy = r.days[ds] || null;
-      var pills = [1, 2].map(function (k) { return (dy && dy[k]) || S.token ? '<span class="sl s' + k + (dy && dy[k] ? ' on' : '') + '" data-slot="' + k + '" title="' + esc(dy && dy[k] ? dy[k] : '역사' + k + ' 등록') + '">' + ic('book', 14) + k + '</span>' : ''; }).join('');
+      var pills = [1, 2, 3].map(function (k) { return (dy && dy[k]) || S.token ? '<span class="sl s' + k + (dy && dy[k] ? ' on' : '') + '" data-slot="' + k + '" title="' + esc(dy && dy[k] ? dy[k] : k + '학년 등록') + '">' + ic('book', 14) + k + '<em class="hk">학년</em></span>' : ''; }).join('');
       h += '<button class="d' + (dy ? ' has' : '') + (ds === r.today ? ' today' : '') + (dw === 0 ? ' sun' : dw === 6 ? ' sat' : '') + '" data-d="' + ds + '"><b>' + n + '</b><span class="slots">' + pills + '</span></button>';
     }
     $('#view').innerHTML = vhead('오늘의 수업') + '<div class="panel"><div class="calhead"><button class="circ" id="pm" aria-label="이전 달"' + (y <= 2026 && mo <= 1 ? ' disabled' : '') + '>' + ic('left', 22) + '</button><h2>' + y + '년 ' + mo + '월</h2><button class="circ" id="nm" aria-label="다음 달"' + (y >= 2027 && mo >= 12 ? ' disabled' : '') + '>' + ic('right', 22) + '</button></div><div class="cal">' + h + '</div></div>';
@@ -979,21 +983,21 @@ function readLessonForm(m) {
 }
 
 function lessonView(date, slot) {
-  slot = Number(slot) === 2 ? 2 : 1;
+  slot = pickSlot(slot);
   show('view'); $('#view').innerHTML = '<div class="panel"><div class="msg">불러오는 중…</div></div>';
   api('getLesson', { date: date, slot: slot }).then(function (r) {
     var L = r.lesson || { title: '', body: '', links: {} };
-    S.ctx = '역사' + slot + ' · ' + date + (L.title ? ' · ' + L.title : '');
+    S.ctx = slot + '학년 · ' + date + (L.title ? ' · ' + L.title : '');
     var dd = date.split('-'), ttl = Number(dd[1]) + '월 ' + Number(dd[2]) + '일' + (L.title ? ' · ' + esc(L.title) : '');
-    var tabs = [1, 2].map(function (n) { return '<button class="chip' + (n === slot ? ' on' : '') + '" data-tab="' + n + '">' + ic('book', 18) + '역사' + n + (r.slots[n] ? '' : '<small style="opacity:.6">·비어 있음</small>') + '</button>'; }).join('');
+    var tabs = [1, 2, 3].map(function (n) { return '<button class="chip' + (n === slot ? ' on' : '') + '" data-tab="' + n + '">' + ic('book', 18) + n + '학년' + (r.slots[n] ? '' : '<small style="opacity:.6">·비어 있음</small>') + '</button>'; }).join('');
     $('#view').innerHTML = vhead(ttl, '<span class="tabs">' + tabs + '</span>' + (S.token ? '<button class="chip soft" id="ed">' + ic('pen', 18) + '수업 등록·수정</button>' + (r.lesson ? '<button class="chip soft" id="mv">' + ic('move', 18) + '옮기기·복사</button><button class="chip soft" id="lp">' + ic('clip', 18) + '진도계획으로</button>' : '') : ''), '달력', 'bk') +
-      '<p class="lead" style="color:var(--muted)">' + (r.lesson ? '오늘 배울 내용을 순서대로 눌러 보세요' : '아직 등록된 역사' + slot + ' 수업이 없어요.') + '</p>' + lessonCards(L);
+      '<p class="lead" style="color:var(--muted)">' + (r.lesson ? '오늘 배울 내용을 순서대로 눌러 보세요' : '아직 등록된 ' + slot + '학년 수업이 없어요.') + '</p>' + lessonCards(L);
     $('#bk').onclick = function () { calendarView(S.ym); };
     bindLessonCards(L);
     document.querySelectorAll('[data-tab]').forEach(function (b) { b.onclick = function () { lessonView(date, Number(b.dataset.tab)); }; });
     if (S.token && r.lesson) $('#lp').onclick = function () {
       var sj0 = slot === 2 ? 'h2' : 'h1';
-      var m = modal('<h3>진도계획으로 옮기기</h3><p style="margin:0 0 8px;color:var(--muted)">지금 수업: ' + esc(date) + ' · 역사' + slot + (L.title ? ' · ' + esc(L.title) : '') + '</p>' +
+      var m = modal('<h3>진도계획으로 옮기기</h3><p style="margin:0 0 8px;color:var(--muted)">지금 수업: ' + esc(date) + ' · ' + slot + '학년' + (L.title ? ' · ' + esc(L.title) : '') + '</p>' +
         '<label>과목</label><select id="ps"><option value="h1">역사1</option><option value="h2">역사2</option></select>' +
         '<label>대단원</label><select id="pu"></select><label>중단원</label><select id="pm"></select><label>소단원</label><select id="pt"></select>' +
         '<label>방식</label><select id="pmd"><option value="copy">복사 (달력의 수업은 그대로 둬요)</option><option value="move">옮기기 (달력의 수업은 비워져요)</option></select>' +
@@ -1016,9 +1020,9 @@ function lessonView(date, slot) {
       };
     };
     if (S.token && r.lesson) $('#mv').onclick = function () {
-      var m = modal('<h3>수업 옮기기·복사</h3><p style="margin:0 0 8px;color:var(--muted)">지금 수업: ' + esc(date) + ' · 역사' + slot + (L.title ? ' · ' + esc(L.title) : '') + '</p>' +
+      var m = modal('<h3>수업 옮기기·복사</h3><p style="margin:0 0 8px;color:var(--muted)">지금 수업: ' + esc(date) + ' · ' + slot + '학년' + (L.title ? ' · ' + esc(L.title) : '') + '</p>' +
         '<label>옮길 날짜</label><input id="md" type="date" min="2026-01-01" max="2027-12-31" value="' + esc(date) + '">' +
-        '<label>어느 수업으로</label><select id="ms"><option value="1">역사1</option><option value="2">역사2</option></select>' +
+        '<label>어느 수업으로</label><select id="ms"><option value="1">1학년</option><option value="2">2학년</option><option value="3">3학년</option></select>' +
         '<label>방식</label><select id="mm"><option value="move">옮기기 (지금 수업은 비워져요)</option><option value="copy">복사 (지금 수업은 그대로 둬요)</option></select>' +
         '<div id="me" class="msg"></div><button class="btn" id="mb" style="width:100%">실행</button>');
       $('#ms', m).value = String(slot === 1 ? 2 : 1);
@@ -1028,14 +1032,14 @@ function lessonView(date, slot) {
         if (td === date && ts === slot) { msg($('#me', m), '같은 수업이에요. 다른 날짜나 수업을 골라 주세요.'); return; }
         btn.disabled = true; msg($('#me', m), '확인 중…', true);
         api('getLesson', { date: td, slot: ts }).then(function (g) {
-          if (g.lesson && !confirm(td + ' 역사' + ts + '에 이미 등록된 수업이 있어요. 덮어쓸까요?')) throw new Error('취소했어요.');
+          if (g.lesson && !confirm(td + ' ' + ts + '학년에 이미 등록된 수업이 있어요. 덮어쓸까요?')) throw new Error('취소했어요.');
           msg($('#me', m), '처리 중…', true);
           return api('moveLesson', { fromDate: date, fromSlot: slot, toDate: td, toSlot: ts, mode: mode });
         }).then(function () { m.remove(); lessonView(td, ts); }).catch(function (e) { msg($('#me', m), e.message); btn.disabled = false; });
       };
     };
     if (S.token) $('#ed').onclick = function () {
-      var m = modal('<h3>' + esc(date) + ' 역사' + slot + ' 등록</h3>' + lessonFormHtml(L) + '<div id="le" class="msg"></div><button class="btn" id="ls" style="width:100%">저장</button>'); bindLessonForm(m);
+      var m = modal('<h3>' + esc(date) + ' ' + slot + '학년 등록</h3>' + lessonFormHtml(L) + '<div id="le" class="msg"></div><button class="btn" id="ls" style="width:100%">저장</button>'); bindLessonForm(m);
       $('#ls', m).onclick = function () {
         var btn = this; btn.disabled = true; msg($('#le', m), '저장 중…', true);
         readLessonForm(m).then(function (pl) { return api('saveLesson', Object.assign({ date: date, slot: slot }, pl)); })
@@ -1103,17 +1107,17 @@ function planItemView(sj, sid) {
     if (r.plan) $('#pas').onclick = function () {
       var t = todayStr(); if (t < '2026-01-01' || t > '2027-12-31') t = '2026-03-02';
       var m = modal('<h3>날짜로 등록</h3><p style="margin:0 0 8px;color:var(--muted)">' + esc(P.name) + ' · ' + esc(info.s.title) + '</p>' +
-        '<label>등록할 날짜</label><input id="ad" type="date" min="2026-01-01" max="2027-12-31" value="' + t + '">' +
-        '<p style="font-size:.95rem;color:var(--muted);margin:0 0 10px">고른 날짜의 <b>' + esc(P.name) + '</b> 수업에 도입·수업 내용·수업 활동이 지금 입력한 그대로 한꺼번에 등록돼요. 이미 등록된 수업이 있으면 덮어써요.</p>' +
+        '<label>등록할 날짜</label><input id="ad" type="date" min="2026-01-01" max="2027-12-31" value="' + t + '"><label>학년</label><select id="ag"><option value="1">1학년</option><option value="2"' + (sj === 'h2' ? ' selected' : '') + '>2학년</option><option value="3">3학년</option></select>' +
+        '<p style="font-size:.95rem;color:var(--muted);margin:0 0 10px">고른 날짜의 <b>선택한 학년</b> 수업에 도입·수업 내용·수업 활동이 지금 입력한 그대로 한꺼번에 등록돼요. 이미 등록된 수업이 있으면 덮어써요.</p>' +
         '<div id="ae" class="msg"></div><button class="btn" id="ab" style="width:100%">' + ic('calendar', 18) + '이 날짜에 등록</button>');
       $('#ab', m).onclick = function () {
-        var btn = this, d = $('#ad', m).value; if (!d) { msg($('#ae', m), '날짜를 선택해 주세요.'); return; }
+        var btn = this, d = $('#ad', m).value, sl2 = Number($('#ag', m).value); if (!d) { msg($('#ae', m), '날짜를 선택해 주세요.'); return; }
         btn.disabled = true; msg($('#ae', m), '확인 중…', true);
-        api('getLesson', { date: d, slot: slot }).then(function (g) {
-          if (g.lesson && !confirm(d + ' ' + P.name + '에 이미 등록된 수업이 있어요. 덮어쓸까요?')) throw new Error('취소했어요.');
+        api('getLesson', { date: d, slot: sl2 }).then(function (g) {
+          if (g.lesson && !confirm(d + ' ' + sl2 + '학년에 이미 등록된 수업이 있어요. 덮어쓸까요?')) throw new Error('취소했어요.');
           msg($('#ae', m), '등록 중…', true);
-          return api('assignPlan', { subject: sj, sid: sid, date: d, title: info.s.title });
-        }).then(function () { m.remove(); lessonView(d, slot); }).catch(function (e) { msg($('#ae', m), e.message); btn.disabled = false; });
+          return api('assignPlan', { subject: sj, sid: sid, date: d, slot: sl2, title: info.s.title });
+        }).then(function () { m.remove(); lessonView(d, sl2); }).catch(function (e) { msg($('#ae', m), e.message); btn.disabled = false; });
       };
     };
   }).catch(function (e) { $('#view').innerHTML = vhead('') + '<div class="panel"><div class="msg err">' + esc(e.message) + '</div></div>'; });
